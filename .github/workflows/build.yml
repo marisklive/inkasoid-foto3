@@ -18,6 +18,84 @@ jobs:
           mv strings.xml app/src/main/res/values/ 2>/dev/null || true
           mv accessibility_service_config.xml app/src/main/res/xml/ 2>/dev/null || true
 
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.example.inkasoidocr">
+
+              <uses-feature android:name="android.hardware.camera" android:required="true" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="Inkasoid Skaneris"
+                  android:theme="@style/Theme.Material3.DayNight.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".CameraScannerActivity"
+                      android:exported="false"
+                      android:theme="@style/Theme.Material3.DayNight.NoActionBar" />
+
+                  <service
+                      android:name=".FloatingButtonService"
+                      android:exported="false" />
+
+                  <service
+                      android:name=".InkasoidAutofillService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+
+                  <service
+                      android:name=".AutoTyperImeService"
+                      android:label="Inkasoid Auto-Rakstītājs"
+                      android:permission="android.permission.BIND_INPUT_METHOD"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.view.InputMethod" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.view.im"
+                          android:resource="@xml/method" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:notificationTimeout="100"
+              android:description="@string/app_name" />
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/method.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:supportsSwitchingToNextInputMethod="true" />
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/DataHolder.kt
           package com.example.inkasoidocr
 
@@ -41,14 +119,75 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/AutoTyperImeService.kt
+          package com.example.inkasoidocr
+
+          import android.inputmethodservice.InputMethodService
+          import android.view.KeyEvent
+          import android.view.View
+          import android.widget.Button
+          import android.widget.LinearLayout
+
+          class AutoTyperImeService : InputMethodService() {
+
+              companion object {
+                  var instance: AutoTyperImeService? = null
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  instance = this
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  instance = null
+              }
+
+              override fun onCreateInputView(): View {
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setBackgroundColor(0xFF1E1E1E.toInt())
+                      setPadding(16, 12, 16, 12)
+                  }
+                  val btnSwitch = Button(this).apply {
+                      text = "⌨️ Pārslēgt uz parasto klaviatūru"
+                      setOnClickListener {
+                          switchToPreviousInputMethod()
+                      }
+                  }
+                  layout.addView(btnSwitch)
+                  return layout
+              }
+
+              fun typeText(text: String) {
+                  val ic = currentInputConnection ?: return
+                  ic.commitText(text, 1)
+              }
+
+              fun clearCurrentField() {
+                  val ic = currentInputConnection ?: return
+                  ic.deleteSurroundingText(30, 30)
+              }
+
+              fun sendEnterOrDone() {
+                  val ic = currentInputConnection ?: return
+                  ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                  ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/MainActivity.kt
           package com.example.inkasoidocr
 
           import android.Manifest
+          import android.content.Context
           import android.content.Intent
           import android.net.Uri
           import android.os.Bundle
           import android.provider.Settings
+          import android.view.inputmethod.InputMethodManager
           import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.Toast
@@ -62,15 +201,21 @@ jobs:
 
                   val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(48, 48, 48, 48)
+                      setPadding(40, 40, 40, 40)
                   }
 
                   val btnPermCamera = Button(this).apply { text = "1. Atļaut Kameru" }
                   val btnPermOverlay = Button(this).apply { text = "2. Atļaut peldošo logu" }
-                  val btnPermAccess = Button(this).apply { text = "3. Ieslēgt automātisko ievadi (Accessibility)" }
-                  val btnStart = Button(this).apply { text = "4. PALAIST PELDOŠO POGU" }
+                  val btnPermAccess = Button(this).apply { text = "3. Ieslēgt Pieejamību (Accessibility)" }
+                  val btnEnableIme = Button(this).apply { text = "4. Ieslēgt Auto-Rakstītāja klaviatūru" }
+                  val btnPickIme = Button(this).apply { text = "5. Izvēlēties Auto-Rakstītāju kā aktīvo" }
+                  val btnStart = Button(this).apply {
+                      text = "6. PALAIST PELDOŠO POGU"
+                      setBackgroundColor(0xFF1976D2.toInt())
+                      setTextColor(0xFFFFFFFF.toInt())
+                  }
                   val btnStop = Button(this).apply {
-                      text = "5. IZSLĒGT UN IZIET NO SKANERA"
+                      text = "7. IZSLĒGT UN IZIET NO SKANERA"
                       setBackgroundColor(0xFFC62828.toInt())
                       setTextColor(0xFFFFFFFF.toInt())
                   }
@@ -78,6 +223,8 @@ jobs:
                   layout.addView(btnPermCamera)
                   layout.addView(btnPermOverlay)
                   layout.addView(btnPermAccess)
+                  layout.addView(btnEnableIme)
+                  layout.addView(btnPickIme)
                   layout.addView(btnStart)
                   layout.addView(btnStop)
                   setContentView(layout)
@@ -99,6 +246,15 @@ jobs:
                       startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                   }
 
+                  btnEnableIme.setOnClickListener {
+                      startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                  }
+
+                  btnPickIme.setOnClickListener {
+                      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                      imm.showInputMethodPicker()
+                  }
+
                   btnStart.setOnClickListener {
                       if (Settings.canDrawOverlays(this)) {
                           startService(Intent(this, FloatingButtonService::class.java))
@@ -118,318 +274,116 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/FloatingButtonService.kt
-          package com.example.inkasoidocr
-
-          import android.app.Service
-          import android.content.ClipData
-          import android.content.ClipboardManager
-          import android.content.Context
-          import android.content.Intent
-          import android.graphics.PixelFormat
-          import android.os.IBinder
-          import android.view.Gravity
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.WindowManager
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.Toast
-
-          class FloatingButtonService : Service() {
-
-              private lateinit var windowManager: WindowManager
-              private lateinit var rootContainer: LinearLayout
-              private lateinit var quickPasteBox: LinearLayout
-              private lateinit var btnPasteRadio: Button
-              private lateinit var btnPasteMeter: Button
-              private lateinit var btnPasteInd: Button
-
-              override fun onCreate() {
-                  super.onCreate()
-                  windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-
-                  rootContainer = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                  }
-
-                  val topRow = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                  }
-
-                  val scanBtn = Button(this).apply {
-                      text = "📷 SKANĒT"
-                      setBackgroundColor(0xFF1976D2.toInt())
-                      setTextColor(0xFFFFFFFF.toInt())
-                      setPadding(24, 16, 24, 16)
-                  }
-
-                  val closeBtn = Button(this).apply {
-                      text = "✖"
-                      setBackgroundColor(0xFFC62828.toInt())
-                      setTextColor(0xFFFFFFFF.toInt())
-                      setPadding(20, 16, 20, 16)
-                  }
-
-                  topRow.addView(scanBtn)
-                  topRow.addView(closeBtn)
-
-                  // Ātrās ielīmēšanas josla (parādās pēc skenēšanas)
-                  quickPasteBox = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      visibility = View.GONE
-                      setBackgroundColor(0xDD111111.toInt())
-                      setPadding(8, 8, 8, 8)
-                  }
-
-                  btnPasteRadio = createQuickButton(0xFF2E7D32.toInt())
-                  btnPasteMeter = createQuickButton(0xFF1565C0.toInt())
-                  btnPasteInd = createQuickButton(0xFF6A1B9A.toInt())
-
-                  quickPasteBox.addView(btnPasteRadio)
-                  quickPasteBox.addView(btnPasteMeter)
-                  quickPasteBox.addView(btnPasteInd)
-
-                  rootContainer.addView(topRow)
-                  rootContainer.addView(quickPasteBox)
-
-                  val params = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.END
-                      x = 20
-                      y = 200
-                  }
-
-                  var initialX = 0
-                  var initialY = 0
-                  var initialTouchX = 0f
-                  var initialTouchY = 0f
-
-                  scanBtn.setOnTouchListener { _, event ->
-                      when (event.action) {
-                          MotionEvent.ACTION_DOWN -> {
-                              initialX = params.x
-                              initialY = params.y
-                              initialTouchX = event.rawX
-                              initialTouchY = event.rawY
-                              true
-                          }
-                          MotionEvent.ACTION_MOVE -> {
-                              params.x = initialX - (event.rawX - initialTouchX).toInt()
-                              params.y = initialY + (event.rawY - initialTouchY).toInt()
-                              windowManager.updateViewLayout(rootContainer, params)
-                              true
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              if (Math.abs(event.rawX - initialTouchX) < 10 && Math.abs(event.rawY - initialTouchY) < 10) {
-                                  val intent = Intent(this, CameraScannerActivity::class.java).apply {
-                                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                  }
-                                  startActivity(intent)
-                              }
-                              true
-                          }
-                          else -> false
-                      }
-                  }
-
-                  closeBtn.setOnClickListener {
-                      Toast.makeText(this, "Skaneris aizvērts", Toast.LENGTH_SHORT).show()
-                      stopSelf()
-                  }
-
-                  btnPasteRadio.setOnClickListener {
-                      pasteIntoFocusedField("Radio", DataHolder.radioNumber)
-                  }
-                  btnPasteMeter.setOnClickListener {
-                      pasteIntoFocusedField("Skaitītājs", DataHolder.meterNumber)
-                  }
-                  btnPasteInd.setOnClickListener {
-                      pasteIntoFocusedField("Rādījums", DataHolder.meterIndication)
-                  }
-
-                  DataHolder.onDataUpdated = {
-                      updateQuickButtons()
-                  }
-
-                  windowManager.addView(rootContainer, params)
-              }
-
-              private fun createQuickButton(bgColor: Int): Button {
-                  return Button(this).apply {
-                      textSize = 13f
-                      setBackgroundColor(bgColor)
-                      setTextColor(0xFFFFFFFF.toInt())
-                      setPadding(16, 10, 16, 10)
-                      val lp = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      )
-                      lp.setMargins(0, 4, 0, 4)
-                      layoutParams = lp
-                  }
-              }
-
-              private fun updateQuickButtons() {
-                  val hasAny = DataHolder.radioNumber.isNotEmpty() ||
-                      DataHolder.meterNumber.isNotEmpty() ||
-                      DataHolder.meterIndication.isNotEmpty()
-
-                  if (hasAny) {
-                      quickPasteBox.visibility = View.VISIBLE
-                      btnPasteRadio.visibility = if (DataHolder.radioNumber.isNotEmpty()) View.VISIBLE else View.GONE
-                      btnPasteMeter.visibility = if (DataHolder.meterNumber.isNotEmpty()) View.VISIBLE else View.GONE
-                      btnPasteInd.visibility = if (DataHolder.meterIndication.isNotEmpty()) View.VISIBLE else View.GONE
-
-                      btnPasteRadio.text = "📋 R: ${DataHolder.radioNumber}"
-                      btnPasteMeter.text = "📋 S: ${DataHolder.meterNumber}"
-                      btnPasteInd.text = "📋 M3: ${DataHolder.meterIndication}"
-                  } else {
-                      quickPasteBox.visibility = View.GONE
-                  }
-              }
-
-              private fun pasteIntoFocusedField(label: String, value: String) {
-                  if (value.isEmpty()) return
-                  val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-
-                  val pastedDirectly = InkasoidAutofillService.instance?.pasteIntoCurrentFocus(value) ?: false
-                  if (pastedDirectly) {
-                      Toast.makeText(this, "✅ Ielīmēts: $value", Toast.LENGTH_SHORT).show()
-                  } else {
-                      Toast.makeText(this, "📋 Nokopēts $value — spied Ielīmēt (Paste) laukā!", Toast.LENGTH_SHORT).show()
-                  }
-              }
-
-              override fun onDestroy() {
-                  super.onDestroy()
-                  DataHolder.onDataUpdated = null
-                  if (::rootContainer.isInitialized) {
-                      windowManager.removeView(rootContainer)
-                  }
-              }
-
-              override fun onBind(intent: Intent?): IBinder? = null
-          }
-          EOF
-
           cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/InkasoidAutofillService.kt
           package com.example.inkasoidocr
 
           import android.accessibilityservice.AccessibilityService
-          import android.content.ClipData
-          import android.content.ClipboardManager
-          import android.content.Context
-          import android.os.Bundle
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
           import android.os.Handler
           import android.os.Looper
           import android.view.accessibility.AccessibilityEvent
-          import android.view.accessibility.AccessibilityNodeInfo
           import android.widget.Toast
 
           class InkasoidAutofillService : AccessibilityService() {
 
-              companion object {
-                  var instance: InkasoidAutofillService? = null
-              }
-
               private val handler = Handler(Looper.getMainLooper())
-              private var attempts = 0
+              private var isRunningSequence = false
 
               override fun onServiceConnected() {
                   super.onServiceConnected()
-                  instance = this
-                  Toast.makeText(this, "✅ Skanera automātiskā ievade IESLĒGTA!", Toast.LENGTH_LONG).show()
-              }
-
-              override fun onUnbind(intent: android.content.Intent?): Boolean {
-                  instance = null
-                  return super.onUnbind(intent)
+                  Toast.makeText(this, "✅ Skanera žestu serviss IESLĒGTS!", Toast.LENGTH_SHORT).show()
               }
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-                  if (!DataHolder.shouldFill) return
-                  attempts = 0
-                  handler.removeCallbacksAndMessages(null)
-                  handler.postDelayed(fillRunnable, 350)
+                  if (!DataHolder.shouldFill || isRunningSequence) return
+                  isRunningSequence = true
+                  DataHolder.shouldFill = false
+
+                  // Sākam "Tasker" stila automātisko ierakstīšanu pēc 600ms, kad Inkasoid logs atgriezies
+                  handler.postDelayed({
+                      runTaskerStyleSequence()
+                  }, 600)
               }
 
-              private val fillRunnable = object : Runnable {
-                  override fun run() {
-                      if (!DataHolder.shouldFill) return
-                      attempts++
+              private fun runTaskerStyleSequence() {
+                  val dm = resources.displayMetrics
+                  val xCenter = dm.widthPixels * 0.45f
+                  val h = dm.heightPixels.toFloat()
 
-                      val rootNode = rootInActiveWindow
-                      if (rootNode != null) {
-                          val inputNodes = mutableListOf<AccessibilityNodeInfo>()
-                          collectInputNodes(rootNode, inputNodes)
+                  // Precīzas koordinātes pēc tava Inkasoid ekrānuzņēmuma (procentos no ekrāna augstuma)
+                  val yRadio = h * 0.365f      // Radio number lauks
+                  val yMeter = h * 0.460f      // Water meter number lauks
+                  val yIndication = h * 0.555f // Meter indication lauks
 
-                          if (inputNodes.size >= 3) {
-                              if (DataHolder.radioNumber.isNotEmpty()) writeOrPasteToNode(inputNodes[0], DataHolder.radioNumber)
-                              if (DataHolder.meterNumber.isNotEmpty()) writeOrPasteToNode(inputNodes[1], DataHolder.meterNumber)
-                              if (DataHolder.meterIndication.isNotEmpty()) writeOrPasteToNode(inputNodes[2], DataHolder.meterIndication)
+                  val typer = AutoTyperImeService.instance
+                  if (typer == null) {
+                      Toast.makeText(
+                          this,
+                          "⚠️ Ieslēdz 'Inkasoid Auto-Rakstītājs' klaviatūru (4. un 5. solis)!",
+                          Toast.LENGTH_LONG
+                      ).show()
+                      isRunningSequence = false
+                      return
+                  }
 
-                              DataHolder.shouldFill = false
-                              Toast.makeText(this@InkasoidAutofillService, "✅ Dati ievietoti Inkasoid!", Toast.LENGTH_SHORT).show()
-                              return
+                  // 1. Klikšķis uz Radio number
+                  tapAt(xCenter, yRadio) {
+                      handler.postDelayed({
+                          typer.clearCurrentField()
+                          if (DataHolder.radioNumber.isNotEmpty()) {
+                              typer.typeText(DataHolder.radioNumber)
                           }
+
+                          // 2. Klikšķis uz Water meter number
+                          handler.postDelayed({
+                              tapAt(xCenter, yMeter) {
+                                  handler.postDelayed({
+                                      typer.clearCurrentField()
+                                      if (DataHolder.meterNumber.isNotEmpty()) {
+                                          typer.typeText(DataHolder.meterNumber)
+                                      }
+
+                                      // 3. Klikšķis uz Meter indication
+                                      handler.postDelayed({
+                                          tapAt(xCenter, yIndication) {
+                                              handler.postDelayed({
+                                                  typer.clearCurrentField()
+                                                  if (DataHolder.meterIndication.isNotEmpty()) {
+                                                      typer.typeText(DataHolder.meterIndication)
+                                                  }
+                                                  handler.postDelayed({
+                                                      typer.sendEnterOrDone()
+                                                      Toast.makeText(this, "✅ Visi 3 lauki aizpildīti!", Toast.LENGTH_SHORT).show()
+                                                      isRunningSequence = false
+                                                  }, 250)
+                                              }, 300)
+                                          }
+                                      }, 300)
+                                  }, 300)
+                              }
+                          }, 300)
+                      }, 350)
+                  }
+              }
+
+              private fun tapAt(x: Float, y: Float, onDone: () -> Unit) {
+                  val path = Path().apply { moveTo(x, y) }
+                  val stroke = GestureDescription.StrokeDescription(path, 0, 50)
+                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                  dispatchGesture(gesture, object : GestureResultCallback() {
+                      override fun onCompleted(gestureDescription: GestureDescription?) {
+                          onDone()
                       }
-
-                      if (attempts < 8 && DataHolder.shouldFill) {
-                          handler.postDelayed(this, 450)
-                      } else if (DataHolder.shouldFill) {
-                          DataHolder.shouldFill = false
-                          Toast.makeText(
-                              this@InkasoidAutofillService,
-                              "Izmanto peldošās pogas labajā pusē, lai 1 klikšķī ielīmētu!",
-                              Toast.LENGTH_LONG
-                          ).show()
+                      override fun onCancelled(gestureDescription: GestureDescription?) {
+                          onDone()
                       }
-                  }
+                  }, null)
               }
 
-              fun pasteIntoCurrentFocus(value: String): Boolean {
-                  val root = rootInActiveWindow ?: return false
-                  val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-                  return writeOrPasteToNode(focused, value)
+              override fun onInterrupt() {
+                  isRunningSequence = false
               }
-
-              private fun collectInputNodes(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>) {
-                  if (node == null) return
-                  val cls = node.className?.toString() ?: ""
-                  val isInput = node.isEditable ||
-                      cls.contains("EditText", ignoreCase = true) ||
-                      (node.isFocusable && node.isClickable && !cls.contains("Button", ignoreCase = true) && !cls.contains("CheckBox", ignoreCase = true))
-
-                  if (isInput && node.isVisibleToUser) {
-                      list.add(node)
-                  }
-                  for (i in 0 until node.childCount) {
-                      collectInputNodes(node.getChild(i), list)
-                  }
-              }
-
-              private fun writeOrPasteToNode(node: AccessibilityNodeInfo, value: String): Boolean {
-                  node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                  node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-
-                  val args = Bundle()
-                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
-                  val setOk = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                  if (setOk) return true
-
-                  val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  clipboard.setPrimaryClip(ClipData.newPlainText("ocr", value))
-                  return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-              }
-
-              override fun onInterrupt() {}
           }
           EOF
 
@@ -541,10 +495,10 @@ jobs:
                           cornerRadius = 8f
                       }
                   }
-                  val boxParams = FrameLayout.LayoutParams(760, 110, Gravity.CENTER)
+                  val boxParams = FrameLayout.LayoutParams(740, 100, Gravity.CENTER)
 
                   val hintLabel = TextView(this).apply {
-                      text = "Ievieto 8 rādījuma ciparus zaļajā rāmītī"
+                      text = "Ievieto TIKAI 8 rādījuma ciparus zaļajā rāmītī"
                       textSize = 14f
                       setTextColor(Color.GREEN)
                       setBackgroundColor(0x99000000.toInt())
@@ -554,7 +508,7 @@ jobs:
                       FrameLayout.LayoutParams.WRAP_CONTENT,
                       FrameLayout.LayoutParams.WRAP_CONTENT,
                       Gravity.CENTER
-                  ).apply { topMargin = 100 }
+                  ).apply { topMargin = 95 }
 
                   val captureBtn = Button(this).apply {
                       text = "NOLASĪT UN PĀRBAUDĪT"
@@ -721,23 +675,21 @@ jobs:
                                   if (digits.length == 8 && !digits.startsWith("00")) finalMeter = digits
                               }
 
-                              recognizer.process(rollerImage).addOnSuccessListener { rollerText ->
-                                  var finalIndication = extract8DigitIndication(rollerText.text)
-
-                                  recognizer.process(fullImage).addOnSuccessListener { fullText ->
-                                      val lines = fullText.textBlocks.flatMap { it.lines }.map { it.text }
-                                      for (i in lines.indices) {
-                                          val norm = normalizeOcrDigits(lines[i])
-                                          if (norm.length == 8) {
-                                              if (!norm.startsWith("00")) {
-                                                  finalMeter = norm
-                                              } else if (finalIndication.isEmpty()) {
-                                                  finalIndication = DataHolder.formatIndication(norm)
-                                              }
-                                          } else if (norm.length == 7 && finalRadio.isEmpty()) {
-                                              finalRadio = norm
-                                          }
+                              recognizer.process(fullImage).addOnSuccessListener { fullText ->
+                                  val lines = fullText.textBlocks.flatMap { it.lines }.map { it.text }
+                                  for (line in lines) {
+                                      val norm = normalizeOcrDigits(line)
+                                      if (norm.length == 8 && !norm.startsWith("00")) {
+                                          finalMeter = norm
+                                      } else if (norm.length == 7 && finalRadio.isEmpty()) {
+                                          finalRadio = norm
                                       }
+                                  }
+
+                                  // Rādījumu lasām TIKAI no zaļā rāmīša (nevis no pilnā kadra!)
+                                  // un filtrējam ārā, ja nejauši iekrita skaitītāja numurs
+                                  recognizer.process(rollerImage).addOnSuccessListener { rollerText ->
+                                      val finalIndication = extractIndicationExcludingMeter(rollerText.text, finalMeter)
 
                                       runOnUiThread {
                                           captureBtn.isEnabled = true
@@ -757,6 +709,27 @@ jobs:
                           }
                       }
                   })
+              }
+
+              private fun extractIndicationExcludingMeter(rawText: String, meterNum: String): String {
+                  // Ejot cauri pa rindiņām zaļajā rāmītī, ignorējam skaitītāja numuru
+                  val lines = rawText.split("\n")
+                  for (line in lines) {
+                      val norm = normalizeOcrDigits(line)
+                      if (norm.length >= 8) {
+                          val candidate = norm.substring(0, 8)
+                          if (candidate != meterNum) {
+                              return DataHolder.formatIndication(candidate)
+                          }
+                      }
+                  }
+                  // Ja cipari sadalījušies pa atsevišķiem blokiem vienā rindā, apvienojam tos
+                  val allNorm = normalizeOcrDigits(rawText)
+                  val cleanedFromMeter = if (meterNum.isNotEmpty()) allNorm.replace(meterNum, "") else allNorm
+                  if (cleanedFromMeter.length >= 8) {
+                      return DataHolder.formatIndication(cleanedFromMeter.substring(0, 8))
+                  }
+                  return ""
               }
 
               private fun showConfirmDialog(radio: String, meter: String, indication: String) {
@@ -802,14 +775,6 @@ jobs:
                       .show()
               }
 
-              private fun extract8DigitIndication(rawText: String): String {
-                  val normalized = normalizeOcrDigits(rawText)
-                  if (normalized.length >= 8) {
-                      return DataHolder.formatIndication(normalized.substring(0, 8))
-                  }
-                  return ""
-              }
-
               private fun normalizeOcrDigits(input: String): String {
                   return input
                       .replace("O", "0", ignoreCase = true)
@@ -825,9 +790,10 @@ jobs:
                       .filter { it.isDigit() }
               }
 
+              // Izgriež šauru joslu ekrāna vidū (precīzi atbilstoši zaļajam rāmītim)
               private fun cropAndEnhanceRollers(source: Bitmap): Bitmap {
-                  val cropW = (source.width * 0.72).toInt()
-                  val cropH = (source.height * 0.12).toInt()
+                  val cropW = (source.width * 0.68).toInt()
+                  val cropH = (source.height * 0.085).toInt()
                   val startX = (source.width - cropW) / 2
                   val startY = (source.height - cropH) / 2
 
@@ -836,7 +802,7 @@ jobs:
                   val canvas = Canvas(enhanced)
                   val paint = Paint()
 
-                  val contrast = 2.4f
+                  val contrast = 2.5f
                   val translate = (-0.5f * contrast + 0.5f) * 255f
                   val cm = ColorMatrix(floatArrayOf(
                       0.33f * contrast, 0.59f * contrast, 0.08f * contrast, 0f, translate,
@@ -909,8 +875,8 @@ jobs:
                   applicationId = "com.example.inkasoidocr"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 5
-                  versionName = "5.0"
+                  versionCode = 6
+                  versionName = "6.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
