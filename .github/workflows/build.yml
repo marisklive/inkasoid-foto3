@@ -17,6 +17,9 @@ jobs:
           mv AndroidManifest.xml app/src/main/
           mv strings.xml app/src/main/res/values/
           mv accessibility_service_config.xml app/src/main/res/xml/
+          sed -i 's/private var camera: Camera? = null/private var camera: androidx.camera.core.Camera? = null/g' app/src/main/java/com/example/inkasoidocr/CameraScannerActivity.kt
+          sed -i 's/Toast.makeText(\n                            this,/Toast.makeText(this@CameraScannerActivity,/g' app/src/main/java/com/example/inkasoidocr/CameraScannerActivity.kt
+          sed -i 's/                            this,/                            this@CameraScannerActivity,/g' app/src/main/java/com/example/inkasoidocr/CameraScannerActivity.kt
           cat << 'EOF' > build.gradle.kts
           plugins {
               id("com.android.application") version "8.2.2" apply false
