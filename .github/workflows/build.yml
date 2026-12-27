@@ -61,19 +61,6 @@ jobs:
                           android:name="android.accessibilityservice"
                           android:resource="@xml/accessibility_service_config" />
                   </service>
-
-                  <service
-                      android:name=".AutoTyperImeService"
-                      android:label="Inkasoid Auto-Rakstītājs"
-                      android:permission="android.permission.BIND_INPUT_METHOD"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.view.InputMethod" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.view.im"
-                          android:resource="@xml/method" />
-                  </service>
               </application>
           </manifest>
           EOF
@@ -81,113 +68,22 @@ jobs:
           cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityEventTypes="typeAllMask"
               android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+              android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
               android:canRetrieveWindowContent="true"
-              android:canPerformGestures="true"
-              android:notificationTimeout="100"
+              android:notificationTimeout="50"
               android:description="@string/app_name" />
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/method.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
-              android:supportsSwitchingToNextInputMethod="true" />
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/DataHolder.kt
-          package com.example.inkasoidocr
-
-          object DataHolder {
-              var radioNumber: String = ""
-              var meterNumber: String = ""
-              var meterIndication: String = ""
-              var shouldFill: Boolean = false
-              var onDataUpdated: (() -> Unit)? = null
-
-              fun formatIndication(raw8Digits: String): String {
-                  val digitsOnly = raw8Digits.filter { it.isDigit() }
-                  if (digitsOnly.length != 8) return ""
-
-                  val wholePartRaw = digitsOnly.substring(0, 5)
-                  val litersPart = digitsOnly.substring(5, 8)
-                  val wholePart = wholePartRaw.trimStart('0').ifEmpty { "0" }
-
-                  return "$wholePart,$litersPart"
-              }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/AutoTyperImeService.kt
-          package com.example.inkasoidocr
-
-          import android.inputmethodservice.InputMethodService
-          import android.view.KeyEvent
-          import android.view.View
-          import android.widget.Button
-          import android.widget.LinearLayout
-
-          class AutoTyperImeService : InputMethodService() {
-
-              companion object {
-                  var instance: AutoTyperImeService? = null
-              }
-
-              override fun onCreate() {
-                  super.onCreate()
-                  instance = this
-              }
-
-              override fun onDestroy() {
-                  super.onDestroy()
-                  instance = null
-              }
-
-              override fun onCreateInputView(): View {
-                  val layout = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      setBackgroundColor(0xFF1E1E1E.toInt())
-                      setPadding(16, 12, 16, 12)
-                  }
-                  val btnSwitch = Button(this).apply {
-                      text = "⌨️ Pārslēgt uz parasto klaviatūru"
-                      setOnClickListener {
-                          switchToPreviousInputMethod()
-                      }
-                  }
-                  layout.addView(btnSwitch)
-                  return layout
-              }
-
-              fun typeText(text: String) {
-                  val ic = currentInputConnection ?: return
-                  ic.commitText(text, 1)
-              }
-
-              fun clearCurrentField() {
-                  val ic = currentInputConnection ?: return
-                  ic.deleteSurroundingText(30, 30)
-              }
-
-              fun sendEnterOrDone() {
-                  val ic = currentInputConnection ?: return
-                  ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                  ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-              }
-          }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/example/inkasoidocr/MainActivity.kt
           package com.example.inkasoidocr
 
           import android.Manifest
-          import android.content.Context
           import android.content.Intent
           import android.net.Uri
           import android.os.Bundle
           import android.provider.Settings
-          import android.view.inputmethod.InputMethodManager
           import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.Toast
@@ -201,21 +97,19 @@ jobs:
 
                   val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(40, 40, 40, 40)
+                      setPadding(48, 48, 48, 48)
                   }
 
                   val btnPermCamera = Button(this).apply { text = "1. Atļaut Kameru" }
                   val btnPermOverlay = Button(this).apply { text = "2. Atļaut peldošo logu" }
                   val btnPermAccess = Button(this).apply { text = "3. Ieslēgt Pieejamību (Accessibility)" }
-                  val btnEnableIme = Button(this).apply { text = "4. Ieslēgt Auto-Rakstītāja klaviatūru" }
-                  val btnPickIme = Button(this).apply { text = "5. Izvēlēties Auto-Rakstītāju kā aktīvo" }
                   val btnStart = Button(this).apply {
-                      text = "6. PALAIST PELDOŠO POGU"
+                      text = "4. PALAIST PELDOŠO POGU"
                       setBackgroundColor(0xFF1976D2.toInt())
                       setTextColor(0xFFFFFFFF.toInt())
                   }
                   val btnStop = Button(this).apply {
-                      text = "7. IZSLĒGT UN IZIET NO SKANERA"
+                      text = "5. IZSLĒGT UN IZIET NO SKANERA"
                       setBackgroundColor(0xFFC62828.toInt())
                       setTextColor(0xFFFFFFFF.toInt())
                   }
@@ -223,8 +117,6 @@ jobs:
                   layout.addView(btnPermCamera)
                   layout.addView(btnPermOverlay)
                   layout.addView(btnPermAccess)
-                  layout.addView(btnEnableIme)
-                  layout.addView(btnPickIme)
                   layout.addView(btnStart)
                   layout.addView(btnStop)
                   setContentView(layout)
@@ -244,15 +136,6 @@ jobs:
 
                   btnPermAccess.setOnClickListener {
                       startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                  }
-
-                  btnEnableIme.setOnClickListener {
-                      startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                  }
-
-                  btnPickIme.setOnClickListener {
-                      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                      imm.showInputMethodPicker()
                   }
 
                   btnStart.setOnClickListener {
@@ -278,112 +161,102 @@ jobs:
           package com.example.inkasoidocr
 
           import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
-          import android.graphics.Path
+          import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
           import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
           import android.widget.Toast
 
           class InkasoidAutofillService : AccessibilityService() {
 
               private val handler = Handler(Looper.getMainLooper())
-              private var isRunningSequence = false
+              private var attempts = 0
 
               override fun onServiceConnected() {
                   super.onServiceConnected()
-                  Toast.makeText(this, "✅ Skanera žestu serviss IESLĒGTS!", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(this, "✅ Skaneris savienots ar Inkasoid!", Toast.LENGTH_SHORT).show()
               }
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-                  if (!DataHolder.shouldFill || isRunningSequence) return
-                  isRunningSequence = true
-                  DataHolder.shouldFill = false
-
-                  // Sākam "Tasker" stila automātisko ierakstīšanu pēc 600ms, kad Inkasoid logs atgriezies
-                  handler.postDelayed({
-                      runTaskerStyleSequence()
-                  }, 600)
+                  if (!DataHolder.shouldFill) return
+                  attempts = 0
+                  handler.removeCallbacksAndMessages(null)
+                  handler.postDelayed(fillTask, 250)
               }
 
-              private fun runTaskerStyleSequence() {
-                  val dm = resources.displayMetrics
-                  val xCenter = dm.widthPixels * 0.45f
-                  val h = dm.heightPixels.toFloat()
+              private val fillTask = object : Runnable {
+                  override fun run() {
+                      if (!DataHolder.shouldFill) return
+                      attempts++
 
-                  // Precīzas koordinātes pēc tava Inkasoid ekrānuzņēmuma (procentos no ekrāna augstuma)
-                  val yRadio = h * 0.365f      // Radio number lauks
-                  val yMeter = h * 0.460f      // Water meter number lauks
-                  val yIndication = h * 0.555f // Meter indication lauks
+                      val allRoots = mutableListOf<AccessibilityNodeInfo>()
+                      rootInActiveWindow?.let { allRoots.add(it) }
+                      try {
+                          windows?.forEach { w -> w.root?.let { allRoots.add(it) } }
+                      } catch (_: Exception) {}
 
-                  val typer = AutoTyperImeService.instance
-                  if (typer == null) {
-                      Toast.makeText(
-                          this,
-                          "⚠️ Ieslēdz 'Inkasoid Auto-Rakstītājs' klaviatūru (4. un 5. solis)!",
-                          Toast.LENGTH_LONG
-                      ).show()
-                      isRunningSequence = false
-                      return
-                  }
+                      var filledCount = 0
 
-                  // 1. Klikšķis uz Radio number
-                  tapAt(xCenter, yRadio) {
-                      handler.postDelayed({
-                          typer.clearCurrentField()
-                          if (DataHolder.radioNumber.isNotEmpty()) {
-                              typer.typeText(DataHolder.radioNumber)
+                      for (root in allRoots) {
+                          val pkg = root.packageName?.toString() ?: continue
+                          if (pkg == "com.example.inkasoidocr" || pkg.contains("systemui")) continue
+
+                          val radioNodes = root.findAccessibilityNodeInfosByViewId("$pkg:id/installment_mode_activity_radio_number_edittext")
+                          val meterNodes = root.findAccessibilityNodeInfosByViewId("$pkg:id/installment_mode_activity_watermeter_edittext")
+                          val indNodes = root.findAccessibilityNodeInfosByViewId("$pkg:id/installment_mode_activity_measurement_edittext")
+
+                          if (!radioNodes.isNullOrEmpty() && !meterNodes.isNullOrEmpty() && !indNodes.isNullOrEmpty()) {
+                              if (DataHolder.radioNumber.isNotEmpty()) setFieldText(radioNodes[0], DataHolder.radioNumber)
+                              if (DataHolder.meterNumber.isNotEmpty()) setFieldText(meterNodes[0], DataHolder.meterNumber)
+                              if (DataHolder.meterIndication.isNotEmpty()) setFieldText(indNodes[0], DataHolder.meterIndication)
+                              filledCount = 3
+                              break
                           }
 
-                          // 2. Klikšķis uz Water meter number
-                          handler.postDelayed({
-                              tapAt(xCenter, yMeter) {
-                                  handler.postDelayed({
-                                      typer.clearCurrentField()
-                                      if (DataHolder.meterNumber.isNotEmpty()) {
-                                          typer.typeText(DataHolder.meterNumber)
-                                      }
+                          val edits = mutableListOf<AccessibilityNodeInfo>()
+                          collectEditTexts(root, edits)
+                          if (edits.size >= 3) {
+                              if (DataHolder.radioNumber.isNotEmpty()) setFieldText(edits[0], DataHolder.radioNumber)
+                              if (DataHolder.meterNumber.isNotEmpty()) setFieldText(edits[1], DataHolder.meterNumber)
+                              if (DataHolder.meterIndication.isNotEmpty()) setFieldText(edits[2], DataHolder.meterIndication)
+                              filledCount = 3
+                              break
+                          }
+                      }
 
-                                      // 3. Klikšķis uz Meter indication
-                                      handler.postDelayed({
-                                          tapAt(xCenter, yIndication) {
-                                              handler.postDelayed({
-                                                  typer.clearCurrentField()
-                                                  if (DataHolder.meterIndication.isNotEmpty()) {
-                                                      typer.typeText(DataHolder.meterIndication)
-                                                  }
-                                                  handler.postDelayed({
-                                                      typer.sendEnterOrDone()
-                                                      Toast.makeText(this, "✅ Visi 3 lauki aizpildīti!", Toast.LENGTH_SHORT).show()
-                                                      isRunningSequence = false
-                                                  }, 250)
-                                              }, 300)
-                                          }
-                                      }, 300)
-                                  }, 300)
-                              }
-                          }, 300)
-                      }, 350)
+                      if (filledCount == 3) {
+                          DataHolder.shouldFill = false
+                          Toast.makeText(this@InkasoidAutofillService, "✅ Dati veiksmīgi ielikti Inkasoid!", Toast.LENGTH_SHORT).show()
+                          return
+                      }
+
+                      if (attempts < 12 && DataHolder.shouldFill) {
+                          handler.postDelayed(this, 350)
+                      } else {
+                          DataHolder.shouldFill = false
+                      }
                   }
               }
 
-              private fun tapAt(x: Float, y: Float, onDone: () -> Unit) {
-                  val path = Path().apply { moveTo(x, y) }
-                  val stroke = GestureDescription.StrokeDescription(path, 0, 50)
-                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                  dispatchGesture(gesture, object : GestureResultCallback() {
-                      override fun onCompleted(gestureDescription: GestureDescription?) {
-                          onDone()
-                      }
-                      override fun onCancelled(gestureDescription: GestureDescription?) {
-                          onDone()
-                      }
-                  }, null)
+              private fun collectEditTexts(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>) {
+                  if (node == null) return
+                  if (node.className?.toString()?.contains("EditText") == true && node.isVisibleToUser) {
+                      list.add(node)
+                  }
+                  for (i in 0 until node.childCount) {
+                      collectEditTexts(node.getChild(i), list)
+                  }
               }
 
-              override fun onInterrupt() {
-                  isRunningSequence = false
+              private fun setFieldText(node: AccessibilityNodeInfo, text: String) {
+                  node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                  val args = Bundle()
+                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                  node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
               }
+
+              override fun onInterrupt() {}
           }
           EOF
 
@@ -495,7 +368,7 @@ jobs:
                           cornerRadius = 8f
                       }
                   }
-                  val boxParams = FrameLayout.LayoutParams(740, 100, Gravity.CENTER)
+                  val boxParams = FrameLayout.LayoutParams(720, 95, Gravity.CENTER)
 
                   val hintLabel = TextView(this).apply {
                       text = "Ievieto TIKAI 8 rādījuma ciparus zaļajā rāmītī"
@@ -508,7 +381,7 @@ jobs:
                       FrameLayout.LayoutParams.WRAP_CONTENT,
                       FrameLayout.LayoutParams.WRAP_CONTENT,
                       Gravity.CENTER
-                  ).apply { topMargin = 95 }
+                  ).apply { topMargin = 90 }
 
                   val captureBtn = Button(this).apply {
                       text = "NOLASĪT UN PĀRBAUDĪT"
@@ -686,8 +559,6 @@ jobs:
                                       }
                                   }
 
-                                  // Rādījumu lasām TIKAI no zaļā rāmīša (nevis no pilnā kadra!)
-                                  // un filtrējam ārā, ja nejauši iekrita skaitītāja numurs
                                   recognizer.process(rollerImage).addOnSuccessListener { rollerText ->
                                       val finalIndication = extractIndicationExcludingMeter(rollerText.text, finalMeter)
 
@@ -712,7 +583,6 @@ jobs:
               }
 
               private fun extractIndicationExcludingMeter(rawText: String, meterNum: String): String {
-                  // Ejot cauri pa rindiņām zaļajā rāmītī, ignorējam skaitītāja numuru
                   val lines = rawText.split("\n")
                   for (line in lines) {
                       val norm = normalizeOcrDigits(line)
@@ -723,7 +593,6 @@ jobs:
                           }
                       }
                   }
-                  // Ja cipari sadalījušies pa atsevišķiem blokiem vienā rindā, apvienojam tos
                   val allNorm = normalizeOcrDigits(rawText)
                   val cleanedFromMeter = if (meterNum.isNotEmpty()) allNorm.replace(meterNum, "") else allNorm
                   if (cleanedFromMeter.length >= 8) {
@@ -790,10 +659,9 @@ jobs:
                       .filter { it.isDigit() }
               }
 
-              // Izgriež šauru joslu ekrāna vidū (precīzi atbilstoši zaļajam rāmītim)
               private fun cropAndEnhanceRollers(source: Bitmap): Bitmap {
-                  val cropW = (source.width * 0.68).toInt()
-                  val cropH = (source.height * 0.085).toInt()
+                  val cropW = (source.width * 0.65).toInt()
+                  val cropH = (source.height * 0.075).toInt()
                   val startX = (source.width - cropW) / 2
                   val startY = (source.height - cropH) / 2
 
@@ -875,8 +743,8 @@ jobs:
                   applicationId = "com.example.inkasoidocr"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 6
-                  versionName = "6.0"
+                  versionCode = 7
+                  versionName = "7.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
